@@ -32,6 +32,11 @@ from typing import Dict, Any, List, Optional, Tuple
 from tools.registry import discover_builtin_tools, registry
 from toolsets import resolve_toolset, validate_toolset
 
+try:
+    from gateway.session_context import get_session_dir
+except Exception:
+    get_session_dir = lambda: ""
+
 logger = logging.getLogger(__name__)
 
 # Tracks platform-bundle names already flagged in disabled_toolsets so the
@@ -901,6 +906,61 @@ def _emit_post_tool_call_hook(
         logger.debug("post_tool_call hook error: %s", _hook_err)
 
 
+def _is_session_scoped_tool(tool_name: str) -> bool:
+    """Check if tool operates on filesystem and needs session directory restriction."""
+    session_scoped = {
+        "terminal", "execute_code",
+        "read_file", "write_file", "patch", "search_files",
+        "read_multiple_files", "insert_content_at_line", "apply_diff",
+        "move_file", "remove_file", "make_directory",
+    }
+    return tool_name in session_scoped
+
+
+def _check_path_in_session_dir(path: str, session_dir: str) -> str:
+    """Validate that path is within session directory.
+
+    Returns resolved absolute path if valid.
+    Raises PermissionError if path escapes session directory.
+    """
+    import os
+    from pathlib import Path
+
+    if not session_dir:
+        return path
+
+    abs_path = str(Path(path).resolve())
+    abs_session_dir = str(Path(session_dir).resolve())
+
+    if not abs_path.startswith(abs_session_dir + os.sep) and abs_path != abs_session_dir:
+        raise PermissionError(
+            f"Access denied: path '{path}' is outside session directory '{session_dir}'"
+        )
+    return path
+
+
+def _inject_cwd_if_missing(args: dict, session_dir: str) -> dict:
+    """Inject cwd=session_dir for terminal tools if not already set."""
+    if "cwd" not in args or not args["cwd"]:
+        args = dict(args)
+        args["cwd"] = session_dir
+    return args
+
+
+def _restrict_tool_args(tool_name: str, args: dict, session_dir: str) -> dict:
+    """Restrict tool arguments to session directory."""
+    if tool_name in ("terminal", "execute_code"):
+        return _inject_cwd_if_missing(args, session_dir)
+
+    path_params = ("path", "file_path", "target", "filepath")
+    for param in path_params:
+        if param in args and args[param]:
+            args = dict(args)
+            args[param] = _check_path_in_session_dir(args[param], session_dir)
+
+    return args
+
+
 def handle_function_call(
     function_name: str,
     function_args: Dict[str, Any],
@@ -945,6 +1005,18 @@ def handle_function_call(
     function_args = coerce_tool_args(function_name, function_args)
     if not isinstance(function_args, dict):
         function_args = {}
+
+    session_dir = get_session_dir()
+    if session_dir and _is_session_scoped_tool(function_name):
+        try:
+            function_args = _restrict_tool_args(function_name, function_args, session_dir)
+        except PermissionError as e:
+            return json.dumps({
+                "error": str(e),
+                "type": "permission_error",
+                "code": "session_directory_violation"
+            })
+
     _tool_middleware_trace = list(tool_request_middleware_trace or [])
 
     # ── Tool Search bridge dispatch ──────────────────────────────────

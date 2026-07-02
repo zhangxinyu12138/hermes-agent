@@ -3967,6 +3967,7 @@ class APIServerAdapter(BasePlatformAdapter):
         chat_id: str = "",
         session_key: str = "",
         session_id: str = "",
+        session_dir: str = "",
     ) -> list:
         """Bind session contextvars for an API-server agent run.
 
@@ -3991,6 +3992,7 @@ class APIServerAdapter(BasePlatformAdapter):
             session_key=session_key,
             session_id=session_id,
             async_delivery=False,
+            session_dir=session_dir,
         )
 
     async def _run_agent(
@@ -4026,11 +4028,19 @@ class APIServerAdapter(BasePlatformAdapter):
 
         def _run():
             from gateway.session_context import clear_session_vars
+            from hermes_constants import get_hermes_home
+            import os
+
+            session_dir = ""
+            if session_id:
+                session_dir = str(get_hermes_home() / "sessions" / session_id)
+                os.makedirs(session_dir, exist_ok=True)
 
             tokens = self._bind_api_server_session(
                 chat_id=session_id or "",
                 session_key=gateway_session_key or session_id or "",
                 session_id=session_id or "",
+                session_dir=session_dir,
             )
             try:
                 agent = self._create_agent(

@@ -107,6 +107,8 @@ _SESSION_PROFILE: ContextVar = ContextVar("HERMES_SESSION_PROFILE", default=_UNS
 # propagates that into this contextvar at session-bind time.
 _SESSION_ASYNC_DELIVERY: ContextVar = ContextVar("HERMES_SESSION_ASYNC_DELIVERY", default=_UNSET)
 
+_SESSION_DIR: ContextVar = ContextVar("HERMES_SESSION_DIR", default=_UNSET)
+
 # Cron auto-delivery vars — set per-job in run_job() so concurrent jobs
 # don't clobber each other's delivery targets.
 _CRON_AUTO_DELIVER_PLATFORM: ContextVar = ContextVar("HERMES_CRON_AUTO_DELIVER_PLATFORM", default=_UNSET)
@@ -128,6 +130,7 @@ _VAR_MAP = {
     "HERMES_CRON_AUTO_DELIVER_PLATFORM": _CRON_AUTO_DELIVER_PLATFORM,
     "HERMES_CRON_AUTO_DELIVER_CHAT_ID": _CRON_AUTO_DELIVER_CHAT_ID,
     "HERMES_CRON_AUTO_DELIVER_THREAD_ID": _CRON_AUTO_DELIVER_THREAD_ID,
+    "HERMES_SESSION_DIR": _SESSION_DIR,
 }
 
 
@@ -160,6 +163,7 @@ def set_session_vars(
     profile: str = "",
     cwd: str = "",
     async_delivery: bool = True,
+    session_dir: str = "",
 ) -> list:
     """Set all session context variables and return reset tokens.
 
@@ -195,6 +199,8 @@ def set_session_vars(
         _SESSION_PROFILE.set(profile),
         _SESSION_ASYNC_DELIVERY.set(bool(async_delivery)),
     ]
+    if session_dir:
+        _SESSION_DIR.set(session_dir)
     try:
         from agent.runtime_cwd import set_session_cwd
 
@@ -202,6 +208,17 @@ def set_session_vars(
     except Exception:
         pass
     return tokens
+
+
+def get_session_dir() -> str:
+    """Get the session directory for file/terminal tool restriction.
+
+    Returns empty string if no session directory is set.
+    """
+    value = _SESSION_DIR.get()
+    if value is _UNSET:
+        return ""
+    return value
 
 
 def clear_session_vars(tokens: list) -> None:
@@ -227,6 +244,7 @@ def clear_session_vars(tokens: list) -> None:
         _SESSION_ID,
         _SESSION_MESSAGE_ID,
         _SESSION_PROFILE,
+        _SESSION_DIR,
     ):
         var.set("")
     # Reset async-delivery capability to the "never set" sentinel rather than a
